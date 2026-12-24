@@ -1,0 +1,12 @@
+version: 1.0.{build}
+
+# Has the .NET 6 SDK these projects target. The default image, Visual Studio 2015,
+# cannot read them.
+image: Visual Studio 2022
+
+build_script:
+  - dotnet restore PsychrometryLib.sln
+  - dotnet build PsychrometryLib.sln --configuration Release --no-restore
+
+test_script:
+  - dotnet test PsychrometryLib.Tests\PsychrometryLib.Tests.csproj --configuration Release --no-build
