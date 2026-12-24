@@ -75,16 +75,75 @@ namespace PsychrometryLib
             //  Assign altitude from point 1.
             this._alt = p1.AltitudeInMeters;
 
-            //  Calculate Dry-Bulb Temperature of the mix
-            decimal Db = GenericMassRatio(p1.DryBulbTemperature, p1.MassicFlowKilogramsPerSecond,
-                p2.DryBulbTemperature, p2.MassicFlowKilogramsPerSecond);
+            //  Mixing conserves water and energy, so those are what get averaged by mass.
+            //  Temperatures do not: averaging the wet-bulbs can be wrong by more than 30 points of RH.
+            decimal W = GenericMassRatio(p1.HumidityRatio, p1.MassicFlowKilogramsPerSecond,
+                p2.HumidityRatio, p2.MassicFlowKilogramsPerSecond);
 
-            //  Calculate Wet-Bulb Temperature of the mix
-            decimal Wb = GenericMassRatio(p1.WetBulbTemperature, p1.MassicFlowKilogramsPerSecond,
-                p2.WetBulbTemperature, p2.MassicFlowKilogramsPerSecond);
+            decimal h = GenericMassRatio(p1.Enthalpy, p1.MassicFlowKilogramsPerSecond,
+                p2.Enthalpy, p2.MassicFlowKilogramsPerSecond);
 
-            //  Calculate the mix's properties
-            this.CalcAllUsingDbWb(Db, Wb);
+            //  ASHRAE Eq. (32) solved for the Dry-Bulb Temperature
+            decimal Db = (h - (2501 * W)) / ((decimal)1.006 + ((decimal)1.86 * W));
+            decimal P = CalcAtmPressurePa(this._alt);
+
+            if (W <= CalcWs(CalcPws(Db), P))
+            {
+                this.CalcAllUsingDbGrams(Db, W * 1000);
+            }
+            else
+            {
+                //  The mix is past saturation: the excess water condenses as fog and warms the air.
+                this.CalcAllUsingDbRH(FindFogTemperature(Db, W, h, P), 1);
+            }
+        }
+
+        /// <summary>
+        /// Temperature of saturated air that carries the rest of its water as fog.
+        /// </summary>
+        /// <param name="DbDegC">Dry-Bulb Temperature if nothing condensed [Deg. C]</param>
+        /// <param name="W">Total water, vapor and fog [kgH2O/kgAIR]</param>
+        /// <param name="h">Total enthalpy [kJ/kg]</param>
+        /// <param name="P">Atmospheric Pressure [Pa]</param>
+        /// <returns>Temperature [Deg. C]</returns>
+        private static decimal FindFogTemperature(decimal DbDegC, decimal W, decimal h, decimal P)
+        {
+            decimal low = DbDegC;
+            decimal high = 200; //  CalcPws covers up to 200 Deg. C
+
+            for (int i = 0; i < 60; i++)
+            {
+                decimal middle = (low + high) / 2;
+                decimal Pws = CalcPws(middle);
+                bool tooHot = true;
+
+                //  Above boiling, or once all the water fits as vapor, it is certainly too hot.
+                if (Pws < P)
+                {
+                    decimal Ws = CalcWs(Pws, P);
+                    tooHot = Ws >= W || CalcH(middle, Ws) + ((W - Ws) * CalcHCondensed(middle)) > h;
+                }
+
+                if (tooHot)
+                {
+                    high = middle;
+                }
+                else
+                {
+                    low = middle;
+                }
+            }
+
+            return (low + high) / 2;
+        }
+
+        /// <summary>
+        /// Enthalpy of liquid water, or of ice below freezing [kJ/kg]
+        /// </summary>
+        /// <param name="TDegC">Temperature [Deg. C]</param>
+        private static decimal CalcHCondensed(decimal TDegC)
+        {
+            return TDegC >= 0 ? (decimal)4.186 * TDegC : (decimal)-333.4 + ((decimal)2.1 * TDegC);
         }
 
         /// <summary>

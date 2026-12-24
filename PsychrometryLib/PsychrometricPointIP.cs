@@ -353,7 +353,7 @@ namespace PsychrometryLib
                 }
                 else
                 {
-                    this._Td = CalcTd(this._Pw, this._WbT);
+                    this._Td = Math.Min(CalcTd(this._Pw), this._DbT);
                 }
 
                 this._m = CalcM(this._v, this._flowRate);
@@ -395,7 +395,7 @@ namespace PsychrometryLib
                 }
                 else
                 {
-                    this._Td = CalcTd(this._Pw, this._WbT);
+                    this._Td = Math.Min(CalcTd(this._Pw), this._DbT);
                     this._WbT = FindWbT(this._DbT, this._Td, this._W, this._P);
                 }
 
@@ -569,6 +569,13 @@ namespace PsychrometryLib
         /// <returns>Air Humidity Ratio (W) [lbH2O/lbAIR]</returns>
         protected static decimal CalcW(decimal DbDegF, decimal WbDegF, decimal WsWb)
         {
+            if (WbDegF < 32)
+            {
+                //ASHRAE Eq. (37). The wick is frozen, so water leaves it as ice, not liquid.
+                return (((1220 - (Convert.ToDecimal(0.04) * WbDegF)) * WsWb) - (Convert.ToDecimal(0.240) * (DbDegF - WbDegF))) /
+                    (1220 + (Convert.ToDecimal(0.444) * DbDegF) - (Convert.ToDecimal(0.48) * WbDegF));
+            }
+
             //ASHRAE Eq. (35)
             return (((1093 - (Convert.ToDecimal(0.556) * WbDegF)) * WsWb) - (Convert.ToDecimal(0.240) * (DbDegF - WbDegF))) /
                 (1093 + (Convert.ToDecimal(0.444) * DbDegF) - WbDegF);
@@ -671,7 +678,7 @@ namespace PsychrometryLib
         {
             //ASHRAE Eq. (36)
             decimal Pw;
-            Pw = (PInPsia * W) / (Convert.ToDecimal(0.62198) + W);
+            Pw = (PInPsia * W) / (Convert.ToDecimal(0.621945) + W);
 
             if (Pw < 0)
             {
@@ -684,44 +691,36 @@ namespace PsychrometryLib
         }
 
         /// <summary>
-        /// Calculate Dew-Point Temperature [Deg. F] using Wet Bulb Temperature [Deg. F] 
-        /// and Partial Pressure of Water Vapor in moist air (Pw) [psia]
+        /// Calculate Dew-Point Temperature [Deg. F] from the Partial Pressure of Water Vapor in moist air (Pw) [psia].
+        /// This is the temperature at which Pw is the saturation pressure, so CalcPws is solved for it directly.
         /// </summary>
         /// <param name="Pw">Partial Pressure of Water Vapor in moist air (Pw) [psia]</param>
-        /// <param name="WbDegF">Wet Bulb Temperature [Deg. F]</param>
-        /// <returns>Dew Point Temperature [Deg. F]</returns>
-        protected static decimal CalcTd(decimal Pw, decimal WbDegF)
+        /// <returns>Dew Point Temperature [Deg. F]. Below freezing this is the frost point.</returns>
+        protected static decimal CalcTd(decimal Pw)
         {
-            /* Although not exact, the following control statement aims to select
-             * the appropriate formula to calculate the dew point
-             * */
-            decimal a = (decimal)Math.Log((double)Pw);
+            //  Limits of CalcPws
+            decimal low = -148;
+            decimal high = 392;
 
-            if (WbDegF >= 32 && WbDegF <= 200)
+            for (int i = 0; i < 60; i++)
             {
-                //ASHRAE Eq. (37)
-                //ASHRAE Constants
-                decimal C14 = Convert.ToDecimal(100.45);
-                decimal C15 = Convert.ToDecimal(33.193);
-                decimal C16 = Convert.ToDecimal(2.319);
-                decimal C17 = Convert.ToDecimal(0.17074);
-                decimal C18 = Convert.ToDecimal(1.2063);
+                decimal middle = (low + high) / 2;
 
-                return C14 + (C15 * a) + (C16 * (decimal)Math.Pow((double)a, 2))
-                    + (C17 * (decimal)Math.Pow((double)a, 3)) + (C18 * (decimal)Math.Pow((double)Pw, 0.1984));
+                if (CalcPws(middle) > Pw)
+                {
+                    high = middle;
+                }
+                else
+                {
+                    low = middle;
+                }
             }
-            else if (WbDegF < 32)
-            {
-                return Convert.ToDecimal(90.12) + (Convert.ToDecimal(26.412) * a) + (Convert.ToDecimal(0.8927) * (decimal)Math.Pow((double)a, 2));
-            }
-            else
-            {
-                throw new DewpointCannotBeCalculatedWithInputTemperature();
-            }
+
+            return (low + high) / 2;
         }
 
         /// <summary>
-        /// Estimates Td using sequencial iteration (very precise)
+        /// Calculate Wet-Bulb Temperature [Deg. F] by bisection on CalcW.
         /// </summary>
         /// <param name="DbDegF">Dry Bulb Temperature [Deg. F]</param>
         /// <param name="TdDegF">Dew Point Temperature [Deg. F]</param>
@@ -734,72 +733,41 @@ namespace PsychrometryLib
             {
                 throw new DewpointCannotBeHigherThanDryBulbTemperature();
             }
-            else
+
+            //  The wet-bulb is always between the dew point and the dry-bulb.
+            decimal low = TdDegF;
+            decimal high = DbDegF;
+
+            //  The equations for a wet and a frozen wick overlap slightly around freezing, where one humidity
+            //  can fit both. Search one side only, and treat the wick as liquid whenever it can be.
+            if (low < 32 && high >= 32)
             {
-                decimal TdPrime = 0;
-                decimal PwsWbPrime;
-                decimal WsWbPrime;
-                decimal WPrime = 0;
-                decimal PwPrime;
-
-                decimal ProposedTemp;
-                ProposedTemp = TdDegF;
-
-                decimal incrementFactor = 1;
-
-                while ((W - WPrime) > 0)
+                if (W >= CalcW(DbDegF, 32, CalcWs(CalcPws(32), PInPsia)))
                 {
-                    incrementFactor = (decimal)Math.Max(Math.Abs(((double)DbDegF - (double)TdPrime) / 1000), 0.0001);
-
-                    PwsWbPrime = CalcPws(ProposedTemp);
-                    WsWbPrime = CalcWs(PwsWbPrime, PInPsia);
-                    WPrime = CalcW(DbDegF, ProposedTemp, WsWbPrime);
-
-                    while (WPrime < 0)
-                    {
-                        incrementFactor = (decimal)Math.Max(Math.Abs(((double)DbDegF - (double)TdPrime) / 100), 0.001);
-
-                        PwsWbPrime = CalcPws(ProposedTemp);
-                        WsWbPrime = CalcWs(PwsWbPrime, PInPsia);
-                        WPrime = CalcW(DbDegF, ProposedTemp, WsWbPrime);
-
-                        ProposedTemp += incrementFactor;
-
-                        //  The Wet-bulb temperature cannot be greater than the dry-bulb temperature
-                        if (ProposedTemp > DbDegF)
-                        {
-                            ProposedTemp = DbDegF;
-                            break;
-                        }
-                    }
-
-                    PwPrime = CalcPw(PInPsia, WPrime);
-                    TdPrime = CalcTd(PwPrime, ProposedTemp);
-
-                    ProposedTemp += incrementFactor;
-
-                    //  The Wet-bulb temperature cannot be greater than the dry-bulb temperature
-                    if (ProposedTemp > DbDegF)
-                    {
-                        ProposedTemp = DbDegF;
-                        break;
-                    }
-                }
-
-                decimal WbT = ProposedTemp - incrementFactor;
-
-                if (WbT > DbDegF)
-                {
-                    //WbT = DbDegF;
-                    //return WbT;
-
-                    throw new WetBulbTemperatureCannotBeGreaterThanDryBulb();
+                    low = 32;
                 }
                 else
                 {
-                    return WbT;
+                    high = 32;
                 }
             }
+
+            for (int i = 0; i < 60; i++)
+            {
+                decimal middle = (low + high) / 2;
+                decimal PwsMiddle = CalcPws(middle);
+
+                if (PwsMiddle >= PInPsia || CalcW(DbDegF, middle, CalcWs(PwsMiddle, PInPsia)) > W)
+                {
+                    high = middle;
+                }
+                else
+                {
+                    low = middle;
+                }
+            }
+
+            return (low + high) / 2;
         }
 
         /// <summary>

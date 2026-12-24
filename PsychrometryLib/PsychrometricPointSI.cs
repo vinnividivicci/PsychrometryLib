@@ -357,7 +357,7 @@ namespace PsychrometryLib
                 }
                 else
                 {
-                    this._Td = CalcTd(this._Pw, this._WbT);
+                    this._Td = Math.Min(CalcTd(this._Pw), this._DbT);
                 }
 
                 this._m = CalcM(this._v, this._flowRate);
@@ -398,7 +398,7 @@ namespace PsychrometryLib
                 }
                 else
                 {
-                    this._Td = CalcTd(this._Pw, this._WbT);
+                    this._Td = Math.Min(CalcTd(this._Pw), this._DbT);
                     this._WbT = FindWbT(this._DbT, this._Td, this._W, this._P);
                 }
 
@@ -574,9 +574,18 @@ namespace PsychrometryLib
         protected static decimal CalcW(decimal DbDegC, decimal WbDegC, decimal WsWb)
         {
             //  This method CANNOT return an exception because it would render FindWbT useless.
-            //  ASHRAE Eq. (35)
             decimal W;
 
+            if (WbDegC < 0)
+            {
+                //  ASHRAE Eq. (37). The wick is frozen, so water leaves it as ice, not liquid.
+                W = (((2830 - ((decimal)0.24 * WbDegC)) * WsWb) - ((decimal)1.006 * (DbDegC - WbDegC))) /
+                   (2830 + ((decimal)1.86 * DbDegC) - ((decimal)2.1 * WbDegC));
+
+                return W;
+            }
+
+            //  ASHRAE Eq. (35)
             W = (((2501 - ((decimal)2.326 * WbDegC)) * WsWb) - ((decimal)1.006 * (DbDegC - WbDegC))) /
                (2501 + ((decimal)1.86 * DbDegC) - ((decimal)4.186 * WbDegC));
 
@@ -680,7 +689,7 @@ namespace PsychrometryLib
         {
             //ASHRAE Eq. (36)
             decimal Pw;
-            Pw = (PInPa * W) / ((decimal)0.62198 + W);
+            Pw = (PInPa * W) / ((decimal)0.621945 + W);
 
             if (Pw < 0)
             {
@@ -693,46 +702,36 @@ namespace PsychrometryLib
         }
 
         /// <summary>
-        /// Calculate Dew-Point Temperature [Deg. C] using Wet Bulb Temperature [Deg. C] 
-        /// and Partial Pressure of Water Vapor in moist air (Pw) [Pa]
+        /// Calculate Dew-Point Temperature [Deg. C] from the Partial Pressure of Water Vapor in moist air (Pw) [Pa].
+        /// This is the temperature at which Pw is the saturation pressure, so CalcPws is solved for it directly.
         /// </summary>
         /// <param name="PwInPa">Partial Pressure of Water Vapor in moist air (Pw) [Pa]</param>
-        /// <param name="WbDegC">Wet Bulb Temperature [Deg. C]</param>
-        /// <returns>Dew Point Temperature [Deg. C]</returns>
-        protected static decimal CalcTd(decimal PwInPa, decimal WbDegC)
+        /// <returns>Dew Point Temperature [Deg. C]. Below freezing this is the frost point.</returns>
+        protected static decimal CalcTd(decimal PwInPa)
         {
-            /* Although not exact, the following control statement aims to select
-             * the appropriate formula to calculate the dew point
-             * */
-            decimal PwInKpa = PwInPa / 1000;
-            decimal a = (decimal)Math.Log((double)PwInKpa);
+            //  Limits of CalcPws
+            decimal low = -100;
+            decimal high = 200;
 
+            for (int i = 0; i < 60; i++)
+            {
+                decimal middle = (low + high) / 2;
 
-            if (WbDegC >= 0 && WbDegC <= 93)
-            {
-                //ASHRAE Eq. (37)
-                //ASHRAE Constants
-                decimal C14 = (decimal)6.54;
-                decimal C15 = (decimal)14.526;
-                decimal C16 = (decimal)0.7389;
-                decimal C17 = (decimal)0.09486;
-                decimal C18 = (decimal)0.4569;
+                if (CalcPws(middle) > PwInPa)
+                {
+                    high = middle;
+                }
+                else
+                {
+                    low = middle;
+                }
+            }
 
-                return C14 + (C15 * a) + (C16 * (decimal)Math.Pow((double)a, 2))
-                    + (C17 * (decimal)Math.Pow((double)a, 3)) + (C18 * (decimal)Math.Pow((double)PwInKpa, 0.1984));
-            }
-            else if (WbDegC < 0)
-            {
-                return (decimal)6.09 + ((decimal)12.608 * a) + ((decimal)0.4959 * (decimal)Math.Pow((double)a, 2));
-            }
-            else
-            {
-                throw new DewpointCannotBeCalculatedWithInputTemperature();
-            }
+            return (low + high) / 2;
         }
 
         /// <summary>
-        /// Estimates Td using sequencial iteration (very precise)
+        /// Calculate Wet-Bulb Temperature [Deg. C] by bisection on CalcW.
         /// </summary>
         /// <param name="DbDegC">Dry Bulb Temperature [Deg. C]</param>
         /// <param name="TdDegC">Dew Point Temperature [Deg. C]</param>
@@ -745,74 +744,41 @@ namespace PsychrometryLib
             {
                 throw new DewpointCannotBeHigherThanDryBulbTemperature();
             }
-            else
+
+            //  The wet-bulb is always between the dew point and the dry-bulb.
+            decimal low = TdDegC;
+            decimal high = DbDegC;
+
+            //  The equations for a wet and a frozen wick overlap slightly around freezing, where one humidity
+            //  can fit both. Search one side only, and treat the wick as liquid whenever it can be.
+            if (low < 0 && high >= 0)
             {
-                decimal TdPrime = 0;
-                decimal PwsWbPrime;
-                decimal WsWbPrime;
-                decimal WPrime = 0;
-                decimal PwPrime;
-
-                decimal ProposedTemp;
-                ProposedTemp = TdDegC;
-
-                decimal incrementFactor = 1;
-
-                while ((W - WPrime) > 0)
+                if (W >= CalcW(DbDegC, 0, CalcWs(CalcPws(0), PInPa)))
                 {
-                    incrementFactor = (decimal)Math.Max(Math.Abs(((double)DbDegC - (double)TdPrime) / 1000), 0.0001);
-
-                    PwsWbPrime = CalcPws(ProposedTemp);
-                    WsWbPrime = CalcWs(PwsWbPrime, PInPa);
-
-                    WPrime = CalcW(DbDegC, ProposedTemp, WsWbPrime);
-
-                    //If W < 0 increment along curve until above 0;
-                    while (WPrime < 0)
-                    {
-                        incrementFactor = (decimal)Math.Max(Math.Abs(((double)DbDegC - (double)TdPrime) / 100), 0.001);
-
-                        PwsWbPrime = CalcPws(ProposedTemp);
-                        WsWbPrime = CalcWs(PwsWbPrime, PInPa);
-                        WPrime = CalcW(DbDegC, ProposedTemp, WsWbPrime);
-
-                        ProposedTemp += incrementFactor;
-
-                        //  The Wet-bulb temperature cannot be greater than the dry-bulb temperature
-                        if (ProposedTemp > DbDegC)
-                        {
-                            ProposedTemp = DbDegC;
-                            break;
-                        }
-                    }
-
-                    PwPrime = CalcPw(PInPa, WPrime);
-                    TdPrime = CalcTd(PwPrime, ProposedTemp);
-
-                    ProposedTemp += incrementFactor;
-
-                    //  The Wet-bulb temperature cannot be greater than the dry-bulb temperature
-                    if (ProposedTemp > DbDegC)
-                    {
-                        ProposedTemp = DbDegC;
-                        break;
-                    }
-                }
-
-                decimal WbT = ProposedTemp - incrementFactor;
-
-                if (WbT > DbDegC)
-                {
-                    //WbT = DbDegC;
-                    //return WbT;
-
-                    throw new WetBulbTemperatureCannotBeGreaterThanDryBulb();
+                    low = 0;
                 }
                 else
                 {
-                    return WbT;
+                    high = 0;
                 }
             }
+
+            for (int i = 0; i < 60; i++)
+            {
+                decimal middle = (low + high) / 2;
+                decimal PwsMiddle = CalcPws(middle);
+
+                if (PwsMiddle >= PInPa || CalcW(DbDegC, middle, CalcWs(PwsMiddle, PInPa)) > W)
+                {
+                    high = middle;
+                }
+                else
+                {
+                    low = middle;
+                }
+            }
+
+            return (low + high) / 2;
         }
 
         /// <summary>
@@ -830,8 +796,8 @@ namespace PsychrometryLib
             }
             else
             {
-                //  0.028317 is a conversion factor for converting Liters to m3.
-                return (VolumetricFlowRate * (decimal)0.028317) / SpecificVolume;
+                //  1 m3 = 1000 L
+                return (VolumetricFlowRate / 1000) / SpecificVolume;
             }
         }
 
