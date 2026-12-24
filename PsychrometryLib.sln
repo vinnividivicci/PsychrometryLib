@@ -11,6 +11,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PsychrometricTest", "Psychr
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GeneratePsychroDB", "GeneratePsychroDB\GeneratePsychroDB.csproj", "{C43230D9-6BBB-4606-B97B-FAAA82C411CD}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PsychrometryLib.Tests", "PsychrometryLib.Tests\PsychrometryLib.Tests.csproj", "{A7B1290B-D8B8-47FE-B852-FFD2B8CE6D2D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -29,6 +31,10 @@ Global
 		{C43230D9-6BBB-4606-B97B-FAAA82C411CD}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C43230D9-6BBB-4606-B97B-FAAA82C411CD}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{C43230D9-6BBB-4606-B97B-FAAA82C411CD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A7B1290B-D8B8-47FE-B852-FFD2B8CE6D2D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A7B1290B-D8B8-47FE-B852-FFD2B8CE6D2D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A7B1290B-D8B8-47FE-B852-FFD2B8CE6D2D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A7B1290B-D8B8-47FE-B852-FFD2B8CE6D2D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

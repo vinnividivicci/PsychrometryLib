@@ -19,6 +19,8 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  **************************/
 
+using System;
+
 namespace PsychrometryLib
 {
     /// <summary>
@@ -73,16 +75,75 @@ namespace PsychrometryLib
             //  Assign altitude from point 1.
             this._alt = p1.AltitudeInFeet;
 
-            //  Calculate Dry-Bulb Temperature of the mix
-            decimal Db = GenericMassRatio(p1.DryBulbTemperatureInDegF, p1.MassicFlowInPoundsPerMinute,
-                p2.DryBulbTemperatureInDegF, p2.MassicFlowInPoundsPerMinute);
+            //  Mixing conserves water and energy, so those are what get averaged by mass.
+            //  Temperatures do not: averaging the wet-bulbs can be wrong by more than 30 points of RH.
+            decimal W = GenericMassRatio(p1.HumidityRatioInPoundsPerPound, p1.MassicFlowInPoundsPerMinute,
+                p2.HumidityRatioInPoundsPerPound, p2.MassicFlowInPoundsPerMinute);
 
-            //  Calculate Wet-Bulb Temperature of the mix
-            decimal Wb = GenericMassRatio(p1.WetBulbTemperatureInDegF, p1.MassicFlowInPoundsPerMinute,
-                p2.WetBulbTemperatureInDegF, p2.MassicFlowInPoundsPerMinute);
+            decimal h = GenericMassRatio(p1.EnthalpyInBtuPerPound, p1.MassicFlowInPoundsPerMinute,
+                p2.EnthalpyInBtuPerPound, p2.MassicFlowInPoundsPerMinute);
 
-            //  Calculate the mix's properties
-            this.CalcAllUsingDbWb(Db, Wb);
+            //  ASHRAE Eq. (32) solved for the Dry-Bulb Temperature
+            decimal Db = (h - (1061 * W)) / (Convert.ToDecimal(0.240) + (Convert.ToDecimal(0.444) * W));
+            decimal P = CalcAtmPressurePsia(this._alt);
+
+            if (W <= CalcWs(CalcPws(Db), P))
+            {
+                this.CalcAllUsingDbGrains(Db, W * 7000);
+            }
+            else
+            {
+                //  The mix is past saturation: the excess water condenses as fog and warms the air.
+                this.CalcAllUsingDbRH(FindFogTemperature(Db, W, h, P), 1);
+            }
+        }
+
+        /// <summary>
+        /// Temperature of saturated air that carries the rest of its water as fog.
+        /// </summary>
+        /// <param name="DbDegF">Dry-Bulb Temperature if nothing condensed [Deg. F]</param>
+        /// <param name="W">Total water, vapor and fog [lbH2O/lbAIR]</param>
+        /// <param name="h">Total enthalpy [Btu/lb]</param>
+        /// <param name="P">Atmospheric Pressure [psia]</param>
+        /// <returns>Temperature [Deg. F]</returns>
+        private static decimal FindFogTemperature(decimal DbDegF, decimal W, decimal h, decimal P)
+        {
+            decimal low = DbDegF;
+            decimal high = 392; //  CalcPws covers up to 392 Deg. F
+
+            for (int i = 0; i < 60; i++)
+            {
+                decimal middle = (low + high) / 2;
+                decimal Pws = CalcPws(middle);
+                bool tooHot = true;
+
+                //  Above boiling, or once all the water fits as vapor, it is certainly too hot.
+                if (Pws < P)
+                {
+                    decimal Ws = CalcWs(Pws, P);
+                    tooHot = Ws >= W || CalcH(middle, Ws) + ((W - Ws) * CalcHCondensed(middle)) > h;
+                }
+
+                if (tooHot)
+                {
+                    high = middle;
+                }
+                else
+                {
+                    low = middle;
+                }
+            }
+
+            return (low + high) / 2;
+        }
+
+        /// <summary>
+        /// Enthalpy of liquid water, or of ice below freezing [Btu/lb]
+        /// </summary>
+        /// <param name="TDegF">Temperature [Deg. F]</param>
+        private static decimal CalcHCondensed(decimal TDegF)
+        {
+            return TDegF >= 32 ? TDegF - 32 : Convert.ToDecimal(-143.35) - (Convert.ToDecimal(0.5) * (32 - TDegF));
         }
 
         /// <summary>
